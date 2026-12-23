@@ -219,7 +219,7 @@ window.V = (function () {
             <div class="mini-list">${recentNotices.length ? recentNotices.map(miniNotice).join("") : `<div class="empty">등록된 공지사항이 없습니다.</div>`}</div>
           </section>
           <section class="card" id="secEvents">
-            <div class="card-head"><h3 class="card-title"><svg class="ic"><use href="#i-calendar"/></svg>이번 달 주요 일정</h3><button type="button" class="card-more" data-quick="newEvent">+ 일정 등록</button></div>
+            <div class="card-head"><h3 class="card-title"><svg class="ic"><use href="#i-calendar"/></svg>이번 달 주요 일정</h3>${store.can("events") ? `<button type="button" class="card-more" data-quick="newEvent">+ 일정 등록</button>` : ""}</div>
             <div class="mini-list">${thisMonthEvents.length ? thisMonthEvents.map(miniEvent).join("") : `<div class="empty">이번 달(${now.getMonth() + 1}월) 등록된 주요 일정이 없습니다.</div>`}</div>
           </section>
           <section class="card" id="secMeetings">

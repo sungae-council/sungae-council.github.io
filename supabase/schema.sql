@@ -694,15 +694,15 @@ create policy sc_files_delete on storage.objects for delete to authenticated
 -- ---------------------------------------------------------------------------
 -- 초기 데이터 (구조만)
 -- ---------------------------------------------------------------------------
--- 기존 가입 계정 프로필 보정: dprbals0413@gmail.com = 관리자(admin)
+-- 기존 가입 계정 프로필 보정: 관리자로 지정할 계정 이메일을 아래 'admin@example.com' 자리에 넣어 실행
 insert into public.sc_profiles (id, email, display_name, role)
 select u.id, u.email, coalesce(nullif(u.raw_user_meta_data->>'display_name', ''), split_part(u.email, '@', 1), '구성원'),
-  case when lower(u.email) = 'dprbals0413@gmail.com' then 'admin' else 'child' end
+  case when lower(u.email) = 'admin@example.com' then 'admin' else 'child' end
 from auth.users u
 where u.email is not null
 on conflict (id) do nothing;
 update public.sc_profiles set role = 'admin'
-  where lower(email) = 'dprbals0413@gmail.com';
+  where lower(email) = 'admin@example.com';
 
 -- 임원단 4개 직책 슬롯 (2027~2028)
 insert into public.sc_officers (position, name, status, sort_order, term_start, term_end, duties)

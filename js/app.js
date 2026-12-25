@@ -1,5 +1,5 @@
 /* =============================================================
-   성애원 아동자치회 공식 통합 관리 시스템 · 앱 셸 · 인증 · 라우팅
+   성애원 아동자치회 공식 운영 앱 (v2 · 13메뉴) · 셸 · 인증 · 라우팅
    ============================================================= */
 (function () {
   const U = window.U;
@@ -7,26 +7,26 @@
   const $ = U.$;
   const $$ = U.$$;
 
+  const ROUTES = window.SC_MENUS.map((m) => m.id);
+
   const App = {
     state: {
       route: "home",
-      tabs: { home: "dash", meetings: "meetings", rules: { type: "charter", view: "active" }, docs: 0, officers: "members", finance: "ledger", programs: "list", board: "notices" }
+      tabs: { home: "dash", officers: "current", minutes: "all", charter: "current", life: "current", docs: 0, programs: "all", finance: "ledger", sponsorship: "sponsors", elections: "candidates", members: "users" }
     },
     _cache: {},
     pending: null
   };
   window.App = App;
-  App.openAgendaForm = (a) => window.openAgendaForm && window.openAgendaForm(a);
 
-  const ROUTES = ["home", "meetings", "rules", "docs", "officers", "finance", "programs", "board"];
-
+  /* navy 엠블럼: 지붕(자치회의 집) + 네 기둥(회장·부회장·서기·회계) */
   App.emblemSVG = () => `<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="성애원 아동자치회 엠블럼">
-    <circle cx="32" cy="32" r="30" fill="#1B5E3A"/>
-    <circle cx="32" cy="32" r="26" fill="none" stroke="#ffffff" stroke-opacity=".5" stroke-width="1.4"/>
-    <path d="M16 27 32 17l16 10" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
-    <path d="M20.5 27.5v15M28 27.5v15M36 27.5v15M43.5 27.5v15" stroke="#ffffff" stroke-width="2.3" stroke-linecap="round"/>
-    <path d="M15 45.5h34" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
-    <circle cx="32" cy="23.5" r="1.7" fill="#E8F3EC"/>
+    <rect x="3" y="3" width="58" height="58" rx="14" fill="#12294d"/>
+    <rect x="9" y="9" width="46" height="46" rx="10" fill="none" stroke="#ffffff" stroke-opacity=".28" stroke-width="1.4"/>
+    <path d="M15 28 32 17l17 11" fill="none" stroke="#ffffff" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="M20 29v14M28 29v14M36 29v14M44 29v14" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M15 45h34" stroke="#7fb0f5" stroke-width="2.8" stroke-linecap="round"/>
+    <circle cx="32" cy="24" r="1.8" fill="#7fb0f5"/>
   </svg>`;
 
   /* =====================================================================
@@ -100,7 +100,7 @@
         } else {
           showApp();
           await bootAfterAuth();
-          U.toast("가입되었습니다. 일반 아동 권한으로 시작합니다. 관리자가 권한을 바꿀 수 있습니다.", "ok");
+          U.toast("가입되었습니다. 일반 아동 권한으로 시작합니다. 담당 선생님이 권한을 바꿀 수 있습니다.", "ok");
         }
         $("#signupForm").reset();
       } catch (err) {
@@ -115,22 +115,31 @@
   /* =====================================================================
      셸 (사이드바 · 하단 내비 · 시트)
      ===================================================================== */
+  const openSheet = () => { $("#sheetBackdrop").hidden = false; $("#sheet").hidden = false; };
+  const closeSheet = () => { $("#sheetBackdrop").hidden = true; $("#sheet").hidden = true; };
+  const openSidebar = () => { $("#sidebar").classList.add("open"); $("#sidebarBackdrop").hidden = false; };
+  const closeSidebar = () => { $("#sidebar").classList.remove("open"); $("#sidebarBackdrop").hidden = true; };
+
   const renderNav = () => {
     const route = App.state.route;
+    const visible = store.menus();
     const navIcon = (m) => `<svg class="ic"><use href="#${m.icon}"/></svg>`;
-    $("#sideNav").innerHTML = window.SC_MENUS.map((m) =>
+
+    $("#sideNav").innerHTML = visible.map((m) =>
       `<button type="button" class="nav-item${route === m.id ? " active" : ""}" data-nav="${m.id}">${navIcon(m)}<span>${m.label}</span></button>`).join("");
     $$("#sideNav [data-nav]").forEach((b) => b.addEventListener("click", () => { closeSidebar(); App.go(b.dataset.nav); }));
 
-    const bottom = [["home", "홈", "i-home"], ["meetings", "자치회", "i-hall"], ["docs", "문서", "i-archive"], ["__more", "더보기", "i-menu"]];
-    $("#bottomNav").innerHTML = bottom.map(([id, label, icon]) =>
-      `<button type="button" class="${route === id ? "active" : ""}" data-bottom="${id}"><svg class="ic"><use href="#${icon}"/></svg>${label}</button>`).join("");
+    const pref = ["home", "notices", "calendar", "minutes", "docs"];
+    const bottom = pref.map((id) => visible.find((m) => m.id === id)).filter(Boolean).slice(0, 3);
+    $("#bottomNav").innerHTML = bottom.map((m) =>
+      `<button type="button" class="${route === m.id ? "active" : ""}" data-bottom="${m.id}">${navIcon(m)}${m.label}</button>`).join("") +
+      `<button type="button" class="" data-bottom="__more"><svg class="ic"><use href="#i-menu"/></svg>더보기</button>`;
     $$("#bottomNav [data-bottom]").forEach((b) => b.addEventListener("click", () => {
       if (b.dataset.bottom === "__more") openSheet();
       else App.go(b.dataset.bottom);
     }));
 
-    $("#sheetGrid").innerHTML = window.SC_MENUS.map((m) =>
+    $("#sheetGrid").innerHTML = visible.map((m) =>
       `<button type="button" class="sheet-item${route === m.id ? " active" : ""}" data-sheet-nav="${m.id}">${navIcon(m)}<span>${m.label}</span></button>`).join("");
     $$("#sheetGrid [data-sheet-nav]").forEach((b) => b.addEventListener("click", () => { closeSheet(); App.go(b.dataset.sheetNav); }));
 
@@ -140,11 +149,6 @@
     $("#sheetMyInfo").addEventListener("click", () => { closeSheet(); openMyInfo(); });
     $("#sheetLogout").addEventListener("click", () => { closeSheet(); doLogout(); });
   };
-
-  const openSheet = () => { $("#sheetBackdrop").hidden = false; $("#sheet").hidden = false; };
-  const closeSheet = () => { $("#sheetBackdrop").hidden = true; $("#sheet").hidden = true; };
-  const openSidebar = () => { $("#sidebar").classList.add("open"); $("#sidebarBackdrop").hidden = false; };
-  const closeSidebar = () => { $("#sidebar").classList.remove("open"); $("#sidebarBackdrop").hidden = true; };
 
   const updateShell = () => {
     const m = window.SC_MENUS.find((x) => x.id === App.state.route) || window.SC_MENUS[0];
@@ -187,20 +191,22 @@
     const main = $("#main");
     main.innerHTML = `<div class="pv-loading"><i></i><span>불러오는 중…</span></div>`;
     try {
-      await Views[route](main);
+      if (!store.can(route)) {
+        const meta = window.SC_MENUS.find((m) => m.id === route);
+        V.noAccess(main, meta ? meta.label : route);
+      } else if (typeof Views[route] !== "function") {
+        main.innerHTML = V.empty("준비 중인 메뉴입니다");
+      } else {
+        await Views[route](main);
+      }
     } catch (e) {
       console.error("render", e);
-      main.innerHTML = V.empty("화면을 불러오지 못했습니다", e.message || String(e));
+      main.innerHTML = V.empty("화면을 불러오지 못했습니다", (e && e.message) || String(e));
     }
     if (App.pending) {
       const p = App.pending; App.pending = null;
       const el = document.querySelector(p);
       if (el) setTimeout(() => el.click(), 60);
-    }
-    if (App.scrollTo) {
-      const sel = App.scrollTo; App.scrollTo = null;
-      const el = document.querySelector(sel);
-      if (el) setTimeout(() => el.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
     }
   };
 
@@ -208,28 +214,6 @@
     if (!store.profile) await store.loadProfile();
     if (location.hash) App.state.route = parseHash();
     await App.render();
-  };
-
-  /* ---------------- 즐겨찾기 바로가기 ---------------- */
-  App.quickAction = (act) => {
-    const tab = (r, t, pend, scroll) => { App.state.tabs[r] = t; if (pend) App.pending = pend; App.scrollTo = scroll || null; App.go(r); };
-    switch (act) {
-      case "newNotice": tab("board", "notices", "#newBoardNotice"); break;
-      case "goBoard": tab("board", "notices"); break;
-      case "newMinute": tab("meetings", "minutes", "#newMinute"); break;
-      case "goMinutes": tab("meetings", "minutes"); break;
-      case "goMeetings": App.go("meetings"); break;
-      case "goDocs": App.go("docs"); break;
-      case "newExpense": tab("finance", "ledger", "#newExpense"); break;
-      case "goFinance": App.go("finance"); break;
-      case "newApproval": tab("home", "approvals", "#newApprovalBtn"); break;
-      case "goApprovals": App.state.tabs.home = "approvals"; App.go("home"); break;
-      case "newSuggestion": tab("board", "suggestions", "#newSuggestion"); break;
-      case "goSurveys": tab("board", "surveys"); break;
-      case "goOfficers": App.go("officers"); break;
-      case "goEvents": App.state.tabs.home = "dash"; App.scrollTo = "#secEvents"; App.go("home"); break;
-      default: break;
-    }
   };
 
   /* ---------------- 내 정보 ---------------- */
@@ -286,6 +270,11 @@
     });
 
     store.on("auth", () => { if (!store.session) showLogin(); });
+
+    // PWA 서비스 워커 등록
+    if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
 
     try {
       const sess = await store.initAuth();

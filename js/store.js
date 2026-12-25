@@ -1,5 +1,5 @@
 /* =============================================================
-   데이터 계층 (Supabase) — sc_* 표 · sc-files 버킷
+   데이터 계층 (Supabase) — sc_* 표 · sc-files 버킷 · 권한
    ============================================================= */
 (function () {
   const CFG = window.SC_CONFIG;
@@ -12,18 +12,22 @@
     session: null,
     profile: null,
     profiles: [],
+    perms: {},              // role -> menu -> {can_view, can_create, can_update, can_delete}
     signedCache: new Map(), // path -> { url, exp }
     listeners: []
   };
 
   S.emit = (evt) => S.listeners.forEach((fn) => { try { fn(evt); } catch (e) { console.warn(e); } });
-  S.on = (fn) => S.listeners.push(fn);
+  S.on = (evt, fn) => {
+    if (typeof evt === "function") S.listeners.push(evt);
+    else S.listeners.push((e) => { if (e === evt && typeof fn === "function") fn(e); });
+  };
 
   /* ---------------- 인증 ---------------- */
   S.initAuth = async () => {
     const { data } = await sb.auth.getSession();
     S.session = data.session || null;
-    if (S.session) await S.loadProfile();
+    if (S.session) { await S.loadProfile(); await S.loadPerms(); }
     return S.session;
   };
 
@@ -33,7 +37,6 @@
     let { data, error } = await sb.from("sc_profiles").select("*").eq("id", uid).maybeSingle();
     if (error) { console.warn("profile", error.message); }
     if (!data) {
-      // 트리거가 늦게 만든 경우 한 번 더 시도, 없으면 직접 만들기(권한 오류 가능)
       const meta = S.session.user.user_metadata || {};
       const name = meta.display_name || meta.name || (S.session.user.email || "").split("@")[0];
       const r = await sb.from("sc_profiles").upsert({ id: uid, email: S.session.user.email, display_name: name, role: "child" }, { onConflict: "id" }).select().maybeSingle();
@@ -43,11 +46,21 @@
     return S.profile;
   };
 
+  S.loadPerms = async () => {
+    const { data, error } = await sb.from("sc_role_permissions").select("*");
+    if (error) throw error;
+    const map = {};
+    (data || []).forEach((r) => { (map[r.role] = map[r.role] || {})[r.menu] = r; });
+    S.perms = map;
+    return map;
+  };
+
   S.signIn = async (email, password) => {
     const { data, error } = await sb.auth.signInWithPassword({ email: email.trim(), password });
     if (error) throw error;
     S.session = data.session;
     await S.loadProfile();
+    try { await S.loadPerms(); } catch (e) { console.warn("perms", e.message); S.perms = {}; }
     S.emit("auth");
     return S.profile;
   };
@@ -59,28 +72,47 @@
     });
     if (error) throw error;
     S.session = data.session || null;
-    if (S.session) await S.loadProfile();
+    if (S.session) { await S.loadProfile(); try { await S.loadPerms(); } catch (e) { S.perms = {}; } }
     S.emit("auth");
     return { profile: S.profile, needsConfirm: !data.session };
   };
 
   S.signOut = async () => {
     try { await sb.auth.signOut(); } catch (e) { /* 무시 */ }
-    S.session = null; S.profile = null; S.profiles = []; S.signedCache.clear();
+    S.session = null; S.profile = null; S.profiles = []; S.perms = {}; S.signedCache.clear();
     S.emit("auth");
   };
 
   S.role = () => (S.profile ? S.profile.role : "anon");
+  S.isAdmin = () => S.role() === "admin";
   S.displayName = () => (S.profile ? (S.profile.display_name || S.profile.email || "구성원") : "");
   S.roleLabel = (r) => {
     const k = r || S.role();
     return (window.SC_ROLES[k] && window.SC_ROLES[k].label) || k;
   };
-  S.can = (perm) => {
-    const list = window.SC_PERMS[perm];
-    return !!list && list.includes(S.role());
+
+  /* ---------------- 권한 판정 (DB RLS 와 같은 기준) ---------------- */
+  S.canAct = (menu, act) => {
+    if (!S.profile) return false;
+    if (S.profile.role === "admin") return true; // 담당 선생님은 항상 전체 허용
+    const r = S.perms[S.profile.role];
+    const p = r && r[menu];
+    return !!(p && p["can_" + act]);
   };
-  S.canUploadDoc = (cat) => S.can("docs") || (S.role() === "treasurer" && Number(cat) === 6);
+  S.can = (menu) => S.canAct(menu, "view");
+  S.canCreate = (menu) => S.canAct(menu, "create");
+  S.canUpdate = (menu) => S.canAct(menu, "update");
+  S.canDelete = (menu) => S.canAct(menu, "delete");
+  S.canAny = (menu) => S.canCreate(menu) || S.canUpdate(menu) || S.canDelete(menu);
+  S.menus = () => window.SC_MENUS.filter((m) => S.can(m.id));
+
+  /* 자료실 분류별 권한: 6번은 회계, 8번은 후원 열람 권한도 필요 */
+  S.canViewCat = (cat) => {
+    const link = window.SC_CAT_LINK[cat];
+    if (link && !S.can(link)) return false;
+    return S.can("docs");
+  };
+  S.canUploadCat = (cat) => S.canCreate("docs") && S.canViewCat(cat);
 
   S.updateMyName = async (name) => {
     const { error } = await sb.from("sc_profiles").update({ display_name: name }).eq("id", S.session.user.id);
@@ -89,7 +121,7 @@
     S.emit("auth");
   };
 
-  /* ---------------- 프로필 목록 ---------------- */
+  /* ---------------- 구성원 · 권한 관리 ---------------- */
   S.loadProfiles = async () => {
     const { data, error } = await sb.from("sc_profiles").select("*").order("created_at", { ascending: true });
     if (error) throw error;
@@ -97,10 +129,27 @@
     return S.profiles;
   };
 
-  S.updateProfileRole = async (id, patch) => {
-    const { error } = await sb.from("sc_profiles").update(patch).eq("id", id);
+  S.setMemberRole = async (id, role) => {
+    const { error } = await sb.from("sc_profiles").update({ role }).eq("id", id);
     if (error) throw error;
     await S.loadProfiles();
+  };
+
+  S.savePerms = async (role, rows) => {
+    const payload = rows.map((r) => ({
+      role, menu: r.menu,
+      can_view: !!r.can_view, can_create: !!r.can_create, can_update: !!r.can_update, can_delete: !!r.can_delete,
+      updated_by: S.session ? S.session.user.id : null, updated_at: new Date().toISOString()
+    }));
+    const { error } = await sb.from("sc_role_permissions").upsert(payload, { onConflict: "role,menu" });
+    if (error) throw error;
+    await S.loadPerms();
+  };
+
+  S.auditLog = async (limit = 150) => {
+    const { data, error } = await sb.from("sc_audit_log").select("*").order("created_at", { ascending: false }).limit(limit);
+    if (error) throw error;
+    return data || [];
   };
 
   /* ---------------- 공통 CRUD ---------------- */
@@ -133,20 +182,20 @@
   };
 
   /* ---------------- Storage (sc-files, 비공개) ---------------- */
-  const safeName = (name) => {
+  const safeExt = (name) => {
     const ext = (String(name || "").split(".").pop() || "bin").toLowerCase().replace(/[^a-z0-9]/g, "") || "bin";
     return ext;
   };
 
-  S.uploadFile = async (prefix, file, customName) => {
+  S.uploadFile = async (prefix, file) => {
     const uid = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now());
-    const ext = safeName(file.name || customName || "file");
+    const ext = safeExt(file.name || "file");
     const path = `${prefix}/${uid}.${ext}`;
     const { error } = await sb.storage.from(CFG.BUCKET).upload(path, file, {
       contentType: file.type || "application/octet-stream", upsert: false
     });
     if (error) throw error;
-    return { path, name: file.name || customName || path.split("/").pop(), size: file.size || 0, mime: file.type || "", ext };
+    return { path, name: file.name || path.split("/").pop(), size: file.size || 0, mime: file.type || "", ext };
   };
 
   S.removeFile = async (path) => {
@@ -173,20 +222,44 @@
     return await res.blob();
   };
 
-  /* ---------------- RPC ---------------- */
-  S.approvalCreate = async (title, content, category) => {
-    const { data, error } = await sb.rpc("sc_approval_create", { p_title: title, p_content: content || "", p_category: category || "일반" });
-    if (error) throw error;
-    return data;
+  /* ---------------- 첨부파일 (sc_attachments) ----------------
+     prefix 는 저장소 경로의 첫 칸 = 권한 판정 기준(sc_file_ok):
+       공개 범위: notices-public · minutes-public · charter-public · life-public
+       비공개:   notices · minutes · charter · life · officers · programs · finance · sponsorship · elections
+       자료실:   docs/<분류번호>                                    */
+  S.uploadAttach = async (prefix, menu, refId, file, kind) => {
+    const up = await S.uploadFile(prefix, file);
+    return S.insert("sc_attachments", {
+      menu, ref_id: refId || null, kind: kind || "file",
+      file_path: up.path, file_name: up.name, file_size: up.size, mime: up.mime, ext: up.ext,
+      uploader_name: S.displayName()
+    });
   };
-  S.approvalAct = async (id, action, comment) => {
-    const { data, error } = await sb.rpc("sc_approval_act", { p_id: id, p_action: action, p_comment: comment || "" });
-    if (error) throw error;
-    return data;
+
+  S.listAttach = (menu, refId) => S.list("sc_attachments", { eq: { menu, ref_id: refId }, order: "created_at", asc: true });
+  S.listAttachAll = (menu, kind = null) => {
+    const eq = { menu };
+    if (kind) eq.kind = kind;
+    return S.list("sc_attachments", { eq, order: "created_at", asc: true });
   };
-  S.approvalDelete = async (id) => {
-    const { error } = await sb.rpc("sc_approval_delete", { p_id: id });
-    if (error) throw error;
+  S.removeAttach = async (att) => {
+    await S.remove("sc_attachments", att.id);
+    await S.removeFile(att.file_path);
+  };
+
+  /* 공개 범위(예: 내부용→게시용)가 바뀌면 첨부파일을 새 경로 접두사로 옮긴다 */
+  S.reprefixAttachments = async (atts, newPrefix) => {
+    for (const a of atts || []) {
+      try {
+        const blob = await S.downloadBlob(a.file_path);
+        const f = new File([blob], a.file_name || "file", { type: a.mime || blob.type || "application/octet-stream" });
+        const up = await S.uploadFile(newPrefix, f);
+        const { error } = await sb.from("sc_attachments").update({ file_path: up.path, mime: up.mime, file_size: up.size, ext: up.ext }).eq("id", a.id);
+        if (error) throw error;
+        await S.removeFile(a.file_path);
+        a.file_path = up.path;
+      } catch (e) { console.warn("reprefix", e); throw e; }
+    }
   };
 
   window.store = S;

@@ -149,6 +149,18 @@
     setTimeout(() => { backdrop.hidden = true; }, 120);
   };
 
+  /* 모달 위에 겹쳐 띄우는 작은 확인창 (모달 내용을 지우지 않는다) */
+  U.ask = (message, okLabel = "삭제") => new Promise((resolve) => {
+    const ov = document.createElement("div");
+    ov.className = "mini-confirm-backdrop";
+    ov.innerHTML = `<div class="mini-confirm" role="alertdialog" aria-modal="true"><p>${U.esc(message)}</p><div class="mini-confirm-btns"><button type="button" class="btn" data-ask="no">취소</button><button type="button" class="btn danger" data-ask="yes">${U.esc(okLabel)}</button></div></div>`;
+    document.body.appendChild(ov);
+    const done = (v) => { ov.remove(); resolve(v); };
+    ov.querySelector('[data-ask="no"]').onclick = () => done(false);
+    ov.querySelector('[data-ask="yes"]').onclick = () => done(true);
+    ov.addEventListener("click", (e) => { if (e.target === ov) done(false); });
+  });
+
   U.confirm = (message, okLabel = "확인") => new Promise((resolve) => {
     U.modal({
       title: "확인",
